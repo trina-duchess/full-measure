@@ -743,7 +743,7 @@ function showLimitTip(row,n){
   placeTip(row);
 }
 function showTip(row){
-  hideTip(); const key=row.dataset.need, n=NUTS.find(x=>x[0]===key); if(!n) return;
+  hideTip(); const key=row.dataset.need, n=row.dataset.lim ? ulRow(key) : NUTS.find(x=>x[0]===key); if(!n) return;
   const t=totals(day), gap=target(n,t)-(t[key]||0);
   if(n[4]==="max" || gap<=0){ showLimitTip(row,n); return; }
   const list=candidates(t).filter(f=>(f.n[key]||0)>0).sort((a,b)=>(b.n[key]||0)-(a.n[key]||0)).slice(0,6);
@@ -760,16 +760,19 @@ function placeTip(row){
   let top=left===r.left-w-10 ? r.top : r.bottom+6; if(top+h>window.innerHeight-8) top=Math.max(8,window.innerHeight-h-8);
   tipEl.style.left=left+"px"; tipEl.style.top=top+"px";
 }
+// Nutrients with a daily target that also get a row under "Limits · stay under", checked against their upper limit.
+const UL_LIMITS=["Ca"];
+function ulRow(k){ const n=NUTS.find(x=>x[0]===k); return n&&typeof n[5]==="number" ? [k,n[1]+" (upper limit)",n[2],n[5],"max"] : null; }
 function renderTracker(){
   const t=totals(day), needs=sortedNeeds(t);
   const open=needs.filter(x=>x.s.pct<1), met=needs.filter(x=>x.s.pct>=1);
-  const limits=NUTS.filter(n=>n[4]==="max");
+  const limits=[...NUTS.filter(n=>n[4]==="max"), ...UL_LIMITS.map(ulRow).filter(Boolean)];
   document.getElementById("tracker").innerHTML =
     `<div class="ptitle">Today's nutrients <small>vs. your targets</small></div>
      <div class="tsum"><div><b>${fmt(t.kcal||0)} <span style="font-size:13px;color:var(--muted);font-weight:400">of ${fmt(calTarget(day))}</span></b><small>calories · ${isLiftDay(day)?"strength day":"rest day"}${(t.kcal||0)<calTarget(day)?` · ${fmt(calTarget(day)-(t.kcal||0))} left`:` · ${fmt((t.kcal||0)-calTarget(day))} over`}</small></div><div><b>${open.length}</b><small>still needed</small></div></div>
      ${open.length?foldHead("trk","need","tgroup",`<span>Still needed · biggest gap first <em>${open.length}</em></span>`)+`<div${isFolded("trk","need")?" hidden":""}>`+open.map(x=>nRow(x.n,x.v,t).replace('<div class="nrow ','<div tabindex="0" data-need="'+x.n[0]+'" class="nrow needs ')).join("")+`</div>`:""}
      ${met.length?foldHead("trk","met","tgroup",`<span>Met <em>${met.length}</em></span>`)+`<div${isFolded("trk","met")?" hidden":""}>`+met.map(x=>nRow(x.n,x.v,t).replace('<div class="nrow ','<div tabindex="0" data-need="'+x.n[0]+'" class="nrow ')).join("")+`</div>`:""}
-     ${foldHead("trk","lim","tgroup",`<span>Limits · stay under${limits.some(n=>status(n,t[n[0]]||0,t).cls==="bad")?' <b class="overflag">over</b>':""}</span>`)}<div${isFolded("trk","lim")?" hidden":""}>${limits.map(n=>nRow(n,t[n[0]]||0,t).replace('<div class="nrow ','<div tabindex="0" data-need="'+n[0]+'" class="nrow ')).join("")}</div>
+     ${foldHead("trk","lim","tgroup",`<span>Limits · stay under${limits.some(n=>status(n,t[n[0]]||0,t).cls==="bad")?' <b class="overflag">over</b>':""}</span>`)}<div${isFolded("trk","lim")?" hidden":""}>${limits.map(n=>nRow(n,t[n[0]]||0,t).replace('<div class="nrow ','<div tabindex="0"'+(UL_LIMITS.includes(n[0])?' data-lim="1"':'')+' data-need="'+n[0]+'" class="nrow ')).join("")}</div>
      <div class="tnote">Omega-3 (EPA+DHA): ${fmt(t.EPADHA||0,"g")} today. There's no daily target; the Dietary Guidelines advise 8 oz of seafood a week.</div>`;
   document.getElementById("needbar").innerHTML = open.length
     ? `<b>Still need:</b>`+open.slice(0,5).map(x=>`<span class="chip ${x.s.cls}">${x.n[1]} ${Math.floor(x.s.pct*100)}%</span>`).join("")+(open.length>5?`<span class="chip lo">+${open.length-5} more</span>`:"")
