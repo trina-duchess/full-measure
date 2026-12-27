@@ -1024,7 +1024,7 @@ async function readLabel(file){
   if(!data){ try { data = await readWithOCR(file); } catch(e){ photoMsg("Couldn't read the photo here. Type the numbers in, or try on your phone's app.",true); return; } }
   const n = data && typeof data==="object" ? fillForm(data) : 0;
   if(!n) photoMsg("Couldn't find Nutrition Facts numbers in that photo. Try a closer, flatter shot.",true);
-  else photoMsg(`Filled ${n} values. Check the highlighted fields against the label, then save.`);
+  else photoMsg(n<6 ? `Only found ${n} values. Curved or shiny labels are hard to read on the phone. For a store product, try the USDA lookup below with the brand and flavor (e.g. "zoi lemon"), or type the rest in.` : `Filled ${n} values. Check the highlighted fields against the label, then save.`, n<6);
 }
 // ----- USDA FoodData Central lookup (works on your own site; the Claude preview blocks outside connections) -----
 const KEY_STORE="fullmeasure-usda-key";
@@ -1048,12 +1048,15 @@ async function usdaSearch(){
   const q=document.getElementById("fm-q").value.trim(); if(!q){ usdaErr("Type a food to look up."); return; }
   resultsEl().innerHTML=`<p class="pmsg">Searching USDA…</p>`;
   try{
-    const d=await fdc(`foods/search?query=${encodeURIComponent(q)}&dataType=${encodeURIComponent("Foundation,SR Legacy")}&pageSize=8`);
+    const d=await fdc(`foods/search?query=${encodeURIComponent(q)}&dataType=${encodeURIComponent("Foundation,SR Legacy,Branded")}&pageSize=15`);
     // SR Legacy records list nearly every nutrient; Foundation records are newer lab data but often only cover the basics.
     const RANK={"SR Legacy":0,"Foundation":1,"Survey (FNDDS)":2,"Branded":3};
-    const foods=(d.foods||[]).map((f,i)=>({...f,_i:i})).sort((a,b)=>((RANK[a.dataType]??4)-(RANK[b.dataType]??4)) || a._i-b._i);
+    // Store-brand products (USDA "Branded", copied from the package label) come after the lab records, at most 8 of them.
+    let nb=0; const foods=(d.foods||[]).map((f,i)=>({...f,_i:i})).filter(f=>f.dataType!=="Branded" || nb++<8).sort((a,b)=>((RANK[a.dataType]??4)-(RANK[b.dataType]??4)) || a._i-b._i);
+    const tc=x=>x===x.toUpperCase()?x.toLowerCase().replace(/\b[a-z]/g,c=>c.toUpperCase()):x;
+    foods.forEach(f=>{ if(f.dataType==="Branded"){ const br=tc((f.brandName||f.brandOwner||"").trim()); f._label=(br?br+" · ":"")+tc(f.description||""); } else f._label=f.description; });
     if(!foods.length){ usdaErr("No USDA matches. Try fewer or simpler words."); return; }
-    resultsEl().innerHTML=`<p class="pmsg">Pick the closest match:</p>`+foods.map(f=>`<button type="button" class="ritem" data-fdc="${f.fdcId}"><span class="rdesc">${f.description}</span><span class="rsrc${f.dataType==="SR Legacy"?" full":""}">${f.dataType==="SR Legacy"?"SR Legacy · most complete":f.dataType==="Foundation"?"Foundation · basics only":esc(f.dataType||"")}</span></button>`).join("");
+    resultsEl().innerHTML=`<p class="pmsg">Pick the closest match:</p>`+foods.map(f=>`<button type="button" class="ritem" data-fdc="${f.fdcId}"><span class="rdesc">${esc(f._label)}</span><span class="rsrc${f.dataType==="SR Legacy"?" full":""}">${f.dataType==="SR Legacy"?"SR Legacy · most complete":f.dataType==="Foundation"?"Foundation · basics only":f.dataType==="Branded"?"Store label · label nutrients only":esc(f.dataType||"")}</span></button>`).join("");
     lastSearch=Object.fromEntries(foods.map(f=>[String(f.fdcId),f]));
     resultsEl().querySelectorAll("[data-fdc]").forEach(b=>b.onclick=()=>usdaPick(b.dataset.fdc,b.querySelector(".rdesc").textContent));
   }catch(e){ usdaErr(lookupError(e)); }
@@ -1086,6 +1089,10 @@ async function usdaPick(id,desc){
     const portions=(food.foodPortions||[]).filter(p=>p.gramWeight>0).map(p=>{
       const label=[p.amount&&p.amount!==1?p.amount:(p.amount===1?"1":""), p.portionDescription&&p.portionDescription!=="Quantity not specified"?p.portionDescription:"", p.modifier||"", (p.measureUnit&&p.measureUnit.name&&p.measureUnit.name!=="undetermined")?p.measureUnit.name:""].filter(Boolean).join(" ").replace(/\s+/g," ").trim();
       return {label:label||"1 serving", g:p.gramWeight}; });
+    // Store-brand records give the label's own serving instead of a list of portions.
+    if(food.dataType==="Branded" && food.servingSize>0 && /^(g|grm|gm|ml|mlt)$/i.test(food.servingSizeUnit||"g")){
+      const hh=(food.householdServingFullText||"").trim().toLowerCase();
+      portions.unshift({label:hh||"1 serving", g:food.servingSize}); }
     resultsEl().innerHTML=`<div class="pick"><b>${desc}</b>
       <label class="fld"><span>Your serving</span><select id="fm-portion">${portions.map((p,i)=>`<option value="${p.g}">${p.label} (${Math.round(p.g)} g)</option>`).join("")}<option value="">Enter grams…</option></select></label>
       <label class="fld" id="fm-gwrap"${portions.length?" hidden":""}><span>Grams per serving</span><input type="number" inputmode="decimal" id="fm-grams" min="1" step="any" value="100"></label>
@@ -1097,7 +1104,7 @@ async function usdaPick(id,desc){
       if(!(g>0)) return;
       const data={}; for(const k in usdaPer100) data[k]=usdaPer100[k]*g/100;
       const nm=document.getElementById("fm-name"), un=document.getElementById("fm-unit");
-      if(!nm.value.trim()) nm.value=desc.slice(0,60);
+      if(!nm.value.trim()) nm.value=desc.replace(" · "," ").slice(0,60);
       un.value = (sel.value ? sel.options[sel.selectedIndex].text : `${Math.round(g)} g`).slice(0,40);
       const n=fillForm(data); un.classList.add("filled");
       const missing=["SFA","ALA","B1","B2","B3","B6","B12","Fol","Se","VitA","VitC","VitE","VitK","Chol"].filter(k=>usdaPer100[k]==null).map(k=>(FIELDS.find(x=>x[0]===k)||[k,k])[1]);
